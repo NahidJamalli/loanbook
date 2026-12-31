@@ -65,7 +65,12 @@ function rules(l){
   r.plan=l.firstLeo?'Percentage':l.monthly?'Fixed':'Flexible'
   r.dueDay=Number(l.snapshot?.firstDue?.slice(-2)||0)
  }
- return {...r,...l.rules}
+ const result={...r,...l.rules}
+ if((l.type??0)===0){
+  result.gracePeriod??=result.dueDay>0&&result.dueDay<31
+  if(!result.gracePeriod)result.dueDay=31
+ }
+ return result
 }
 const monthlyLoan=l=>rules(l).method==='Monthly'
 const percentage=l=>rules(l).plan==='Percentage'
@@ -224,7 +229,7 @@ function dashboard(total,paid,thisMonth,today){
  items.sort((a,b)=>Number(a.left===0)-Number(b.left===0)||(a.dateKey||'z').localeCompare(b.dateKey||'z'))
  const label=new Date(month+'-01T00:00Z').toLocaleString('en-GB',{month:'short',year:'numeric',timeZone:'UTC'})
  const rows=items.map(({dateKey,left,due,i,label:kind,name})=>{
-  const status=left===0?'Paid':left==null?'Amount missing':dateKey&&dateKey<today?'Past due':kind
+  const status=left===0?'Paid':left==null?'Amount missing':dateKey&&dateKey<today?'Past due':dateKey===today?'Due today':kind
   return '<button class="line" onclick="record('+i+')"><span class=stamp>'+(dateKey?dateKey.slice(-2):'—')+'<small>'+label.slice(0,3)+'</small></span><span><b>'+name+'</b><small>'+status+(dateKey?'':' · No due day')+'</small></span><strong>'+(left===0?'✓ '+cash(due||0):left==null?'Review':cash(left))+' ›</strong></button>'
  }).join('')
  let offset=0
@@ -288,7 +293,8 @@ function ruleFields(l){
  field('minPercent','Previous closing debt (%)',r.minPercent,'number',true)+field('floorAZN','Minimum floor (AZN)',r.floorAZN,'number',true)+
  '<label><input type="checkbox" style="width:auto" name="coverCharges" '+(r.coverCharges?'checked':'')+'> Cover interest and penalties if higher</label></fieldset>'+
  field('monthly','Fixed monthly payment (AZN)',l.monthly?l.monthly/100:'')+
- dayField('dueDay','Payment day (optional, 1–31)',r.dueDay||'')+
+ '<label><input type="checkbox" name="gracePeriod" style="width:auto" '+(r.gracePeriod?'checked':'')+'> Grace period · use the bank’s payment day</label><small id="monthEndHint">Payment is due on the last calendar day of each month.</small>'+
+ dayField('dueDay','Payment day (1–31)',r.gracePeriod||l.type?r.dueDay||'':'')+
  '<div id="overrideSection">'+overrideFields()+'</div><small>Changing rules recalculates estimates from the opening balance.</small>'
 }
 function edit(i){
@@ -297,7 +303,9 @@ function edit(i){
  modal(i==null?'Add loan':'Edit loan',pick('type','Loan type',types,types[l.type])+field('name','Bank or person',l.name,'text',true)+field('holder','Cardholder (optional)',l.holder,'text')+field('amount',l.snapshot?'Opening balance including interest (AZN)':'Initial amount borrowed (AZN)',l.amount?l.amount/100:'','number',true)+(l.snapshot?field('asOf','Balance date',l.snapshot.asOf,'date',true)+field('openingInterest','Interest included (AZN)',l.snapshot.interest/100,'number',true):'')+field('limit','Card limit (AZN, defaults to initial amount)',l.limit?l.limit/100:'')+ruleFields(l)+field('start','Start date',l.start,'date')+field('end','Expiration date',l.end,'date'),f=>{
  if(f.end&&f.start>f.end)return alert('Check the date range.')
  const r=rules(l)
- r.method=f.method;r.plan=f.plan;r.dueDay=Number(f.dueDay||0)
+ r.method=f.method;r.plan=f.plan;r.gracePeriod=f.type===types[0]&&!!f.gracePeriod
+ r.dueDay=f.type===types[0]&&!r.gracePeriod?31:Number(f.dueDay||0)
+ delete f.gracePeriod
  if(r.method==='Monthly'){
   r.postingDay=Number(f.postingDay)
   if(!monthOK(f.firstLeo)||f.start&&postingDate({rules:r},f.firstLeo)<=f.start)return alert('Choose a posting date after the start date.')
@@ -345,6 +353,11 @@ function edit(i){
  function options(){
   const monthly=fields.method.value==='Monthly',dailyLoan=fields.method.value==='Daily',percent=fields.plan.value==='Percentage',fixed=fields.plan.value==='Fixed'
   const show=(el,yes)=>{el.disabled=!yes;el.parentElement.style.display=yes?'block':'none'}
+  const card=sel.selectedIndex===0
+  show(fields.gracePeriod,card)
+  show(fields.dueDay,!card||fields.gracePeriod.checked)
+  fields.dueDay.required=card&&fields.gracePeriod.checked
+  form.querySelector('#monthEndHint').hidden=!card||fields.gracePeriod.checked
   show(fields.basis,dailyLoan)
   show(fields.holder,!sel.selectedIndex)
   show(fields.limit,!sel.selectedIndex)
@@ -360,7 +373,7 @@ function edit(i){
   if(monthly)syncRate()
  }
  sel.onchange=()=>{const r=defaults(sel.selectedIndex);fields.method.value=r.method;fields.plan.value=r.plan;options()}
- fields.method.onchange=fields.plan.onchange=fields.start.onchange=options
+ fields.gracePeriod.onchange=fields.method.onchange=fields.plan.onchange=fields.start.onchange=options
  options()
 }
 function record(i,j){
