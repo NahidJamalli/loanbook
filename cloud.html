@@ -138,29 +138,7 @@ function leoPayment(l,i,current,today){
  const next=minimum(l,nextMonth(current),today)
  const paid=l.events.filter(e=>e.kind==='Payment'&&eventDay(e).slice(0,7)===current&&eventDay(e)<=today).reduce((s,e)=>s+e.value,0)
  const confirmed=l.minimumPaid?.[current]
- return '<div style="border-block:1px solid #dce5df;padding:14px 0"><small>Minimum payment · '+current+'</small><b>'+(due==null?'Amount unknown':cash(due))+'</b><small>'+(l.dues?.[current]!=null?'Bank override':date(closing)+' balance · '+(prior==null?'Not recorded':cash(prior))+'<br>Interest and penalties · '+cash(interest+penalty))+'</small><p>Paid this month · '+cash(paid)+(confirmed?'<br>Minimum paid · bank confirmed':due==null?'':'<br>Remaining · '+cash(Math.max(0,due-paid)))+'</p>'+(next.due==null?'':'<p>Next minimum estimate · '+cash(next.due)+'</p>')+'<button onclick="setDue('+i+')">Set monthly payment</button></div>'
-}
-function setDue(i){
- const data=structuredClone(loans),l=data[i],current=baku().slice(0,7)
- const closings=l.closings??={},penalties=l.penalties??={},dues=l.dues??={},bank=l.bankInterest??={},confirmed=l.minimumPaid??={}
- modal(cardName(l),'<p>Minimum is 5% of the previous closing balance, at least 10 AZN or the full balance if smaller. Higher interest and penalties take priority. These fields do not record transactions.</p>'+field('period','Month',current,'month',true)+field('closing','Previous month-end debt (AZN, optional override)',undefined,'number')+field('penalty','Penalties due this month (AZN, minimum calculation only)',undefined,'number')+field('due','Bank minimum override (AZN, blank for automatic)',undefined,'number')+'<label><input style="width:auto" type="checkbox" name="confirmed"> Minimum paid according to bank</label>'+field('reported','Interest to post on the 1st of the following month (AZN)',undefined,'number')+'<small>Leave interest blank to estimate it from the balance. A bank amount replaces the estimate.</small><small>Leave overrides blank to calculate automatically. Each month is independent.</small><br>',f=>{
-  if(!monthOK(f.period))return alert('Choose a valid month.')
-  for(const [map,value] of [[closings,f.closing],[penalties,f.penalty]]){
-   if(value==='')delete map[f.period]
-   else map[f.period]=cents(value)
-  }
-  const posting=nextMonth(f.period)
-  if(f.reported==='')delete bank[posting]
-  else bank[posting]=cents(f.reported)
-  if(f.confirmed)confirmed[f.period]=true
-  else delete confirmed[f.period]
-  if(f.due==='')delete dues[f.period]
-  else dues[f.period]=cents(f.due)
-  save(data)
- })
- const fields=box.querySelector('form').elements
- fields.period.onchange=()=>{const m=fields.period.value,v=dues[m],r=monthOK(m)?bank[nextMonth(m)]:null;fields.closing.value=closings[m]==null?'':(closings[m]/100).toFixed(2);fields.penalty.value=penalties[m]==null?'':(penalties[m]/100).toFixed(2);fields.confirmed.checked=!!confirmed[m];fields.reported.value=r==null?'':(r/100).toFixed(2);fields.due.value=v==null?'':(v/100).toFixed(2)}
- fields.period.onchange()
+ return '<div style="border-block:1px solid #dce5df;padding:14px 0"><small>Minimum payment · '+current+'</small><b>'+(due==null?'Amount unknown':cash(due))+'</b><small>'+(l.dues?.[current]!=null?'Bank override':date(closing)+' balance · '+(prior==null?'Not recorded':cash(prior))+'<br>Interest and penalties · '+cash(interest+penalty))+'</small><p>Paid this month · '+cash(paid)+(confirmed?'<br>Minimum paid · bank confirmed':due==null?'':'<br>Remaining · '+cash(Math.max(0,due-paid)))+'</p>'+(next.due==null?'':'<p>Next minimum estimate · '+cash(next.due)+'</p>')+'</div>'
 }
 function render(){
  let total=0,paid=0,monthly=0,cardDue=0,thisMonth=0,missing=0,log=[]
@@ -190,12 +168,31 @@ function modal(title,body,submit,remove){
 }
 const field=(name,label,v='',type='number',required=false)=>'<label>'+label+'<input name="'+name+'" value="'+safe(v)+'" type="'+type+'" '+(type==='number'?'min="0" step="0.01" ':'')+(required?'required':'')+'></label>'
 const pick=(name,label,options,v)=>'<label>'+label+'<select name="'+name+'">'+options.map(x=>'<option '+(x===v?'selected':'')+'>'+x+'</option>').join('')+'</select></label>'
+function overrideFields(){
+ const current=baku().slice(0,7)
+ return '<details><summary>Monthly overrides</summary><fieldset style="border:0;padding:0;margin:0;min-width:0" id="monthlyOverrides">'+'<p>Minimum is 5% of the previous closing balance, at least 10 AZN or the full balance if smaller. Higher interest and penalties take priority. These fields do not record transactions.</p>'+field('period','Month',current,'month',true)+field('closing','Previous month-end debt (AZN, optional override)',undefined,'number')+field('penalty','Penalties due this month (AZN, minimum calculation only)',undefined,'number')+field('due','Bank minimum override (AZN, blank for automatic)',undefined,'number')+'<label><input style="width:auto" type="checkbox" name="confirmed"> Minimum paid according to bank</label>'+field('reported','Interest to post on the 1st of the following month (AZN)',undefined,'number')+'<small>Leave interest blank to estimate it from the balance. A bank amount replaces the estimate.</small><small>Leave overrides blank to calculate automatically. Each month is independent.</small><br>'+'</fieldset></details>'
+}
 function edit(i){
  const data=structuredClone(loans),l=data[i]||{events:[]}
- modal(i==null?'Add loan':'Edit loan',pick('type','Loan type',types,types[l.type])+field('name','Bank or person',l.name,'text',true)+field('holder','Cardholder (optional)',l.holder,'text')+field('amount',l.snapshot?'Opening balance including interest (AZN)':'Initial amount borrowed (AZN)',l.amount?l.amount/100:'','number',true)+(l.snapshot?field('asOf','Balance date',l.snapshot.asOf,'date',true)+field('openingInterest','Interest included (AZN)',l.snapshot.interest/100,'number',true):'')+field('limit','Card limit (AZN, defaults to initial amount)',l.limit?l.limit/100:'')+'<div id="leoOptions">'+field('firstLeo','Leo Bank · First automatic interest month',l.firstLeo,'month')+'<small>2.25% on the 1st, before that day’s payments. Undated entries count as opening transactions. A dated manual interest replaces that month’s automatic charge.</small></div>'+field('rate','Annual interest (%)',l.rate??0,'number',true)+pick('basis','Daily interest · days per year',['365','360'],String(l.basis||365))+field('monthly','Monthly payment (AZN, optional)',l.monthly?l.monthly/100:'')+field('start','Start date',l.start,'date')+field('end','Expiration date',l.end,'date'),f=>{
+ const closings=l.closings??{},penalties=l.penalties??{},dues=l.dues??{},bank=l.bankInterest??{},confirmed=l.minimumPaid??{}
+ modal(i==null?'Add loan':'Edit loan',pick('type','Loan type',types,types[l.type])+field('name','Bank or person',l.name,'text',true)+field('holder','Cardholder (optional)',l.holder,'text')+field('amount',l.snapshot?'Opening balance including interest (AZN)':'Initial amount borrowed (AZN)',l.amount?l.amount/100:'','number',true)+(l.snapshot?field('asOf','Balance date',l.snapshot.asOf,'date',true)+field('openingInterest','Interest included (AZN)',l.snapshot.interest/100,'number',true):'')+field('limit','Card limit (AZN, defaults to initial amount)',l.limit?l.limit/100:'')+'<div id="leoOptions">'+field('firstLeo','Leo Bank · First automatic interest month',l.firstLeo,'month')+'<small>2.25% on the 1st, before that day’s payments. Undated entries count as opening transactions. A dated manual interest replaces that month’s automatic charge.</small>'+overrideFields()+'</div>'+field('rate','Annual interest (%)',l.rate??0,'number',true)+pick('basis','Daily interest · days per year',['365','360'],String(l.basis||365))+field('monthly','Monthly payment (AZN, optional)',l.monthly?l.monthly/100:'')+field('start','Start date',l.start,'date')+field('end','Expiration date',l.end,'date'),f=>{
  if(f.end&&f.start>f.end)return alert('Check the date range.')
  if(leo({name:f.name,type:types.indexOf(f.type)})){
   if(!monthOK(f.firstLeo)||f.start&&f.firstLeo+'-01'<=f.start)return alert('Choose a first charge month after the opening month.')
+  if(!monthOK(f.period))return alert('Choose a valid month.')
+  for(const [map,value] of [[closings,f.closing],[penalties,f.penalty]]){
+   if(value==='')delete map[f.period]
+   else map[f.period]=cents(value)
+  }
+  const posting=nextMonth(f.period)
+  if(f.reported==='')delete bank[posting]
+  else bank[posting]=cents(f.reported)
+  if(f.confirmed)confirmed[f.period]=true
+  else delete confirmed[f.period]
+  if(f.due==='')delete dues[f.period]
+  else dues[f.period]=cents(f.due)
+  Object.assign(l,{closings,penalties,dues,bankInterest:bank,minimumPaid:confirmed})
+  for(const key of ['period','closing','penalty','due','confirmed','reported'])delete f[key]
   f.rate=27
  }else delete f.firstLeo
  if(l.snapshot){
@@ -207,6 +204,8 @@ function edit(i){
  },i==null?null:()=>save(data.filter((_,j)=>j!==i)))
  const form=box.querySelector('form'),sel=form.elements.namedItem('type')
  const fields=form.elements,month=fields.firstLeo,rate=fields.rate
+ fields.period.onchange=()=>{const m=fields.period.value,v=dues[m],r=monthOK(m)?bank[nextMonth(m)]:null;fields.closing.value=closings[m]==null?'':(closings[m]/100).toFixed(2);fields.penalty.value=penalties[m]==null?'':(penalties[m]/100).toFixed(2);fields.confirmed.checked=!!confirmed[m];fields.reported.value=r==null?'':(r/100).toFixed(2);fields.due.value=v==null?'':(v/100).toFixed(2)}
+ fields.period.onchange()
  let previous=rate.value
  function options(){
   const active=leo({name:fields.namedItem('name').value,type:sel.selectedIndex})
@@ -217,6 +216,7 @@ function edit(i){
   fields.holder.parentElement.style.display=sel.selectedIndex?'none':'block'
   fields.limit.parentElement.style.display=sel.selectedIndex?'none':'block'
   form.querySelector('#leoOptions').hidden=!active
+  form.querySelector('#monthlyOverrides').disabled=!active
   month.disabled=!active
   fields.monthly.parentElement.style.display=active?'none':'block'
   fields.monthly.disabled=active
