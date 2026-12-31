@@ -40,13 +40,19 @@ function automatic(l,today=baku()){
  return out
 }
 const kb=l=>l.type===1&&/^KB\s+(Nahid|Hamida)$/i.test(l.name.trim())
+const dailyLoanEnabled=l=>kb(l)||!!l.snapshot
+function snapshotInfo(l){
+ const s=l.snapshot
+ if(!s)return ''
+ return '<p>Balance on '+date(s.asOf)+' · '+cash(l.amount)+'<br>Includes '+cash(s.interest)+' interest<br>Term · '+s.term+' months · '+s.remaining+' left on '+date(s.asOf)+'<br>First scheduled payment after this balance · '+date(s.firstDue)+'</p>'
+}
 function daily(l,today=baku()){
- if(!kb(l)||!l.start||!l.rate)return null
+ if(!dailyLoanEnabled(l)||!l.start||!l.rate)return null
  const basis=Number(l.basis)===360?360:365,den=basis*10000,rate=Math.round(l.rate*100)
  const day=d=>Date.parse(d+'T00:00:00Z')/86400000
- const start=day(l.start),now=day(today)
+ const start=day(l.snapshot?.asOf||l.start),now=day(today)
  if(now<start)return {total:0,principal:l.amount,interest:0,perDay:0,basis,days:0,future:true}
- let at=start,principal=l.amount,units=0,fees=0
+ let at=start,principal=l.amount-(l.snapshot?.interest||0),units=(l.snapshot?.interest||0)*den,fees=0
  function advance(to){
   units+=principal*rate*(to-at)
   at=to
@@ -71,7 +77,7 @@ function daily(l,today=baku()){
  return {principal,interest,fees,total:principal+interest+fees,perDay:Math.round(principal*rate/den),basis,days:now-start}
 }
 function dailyInfo(l,d){
- if(!kb(l))return ''
+ if(!dailyLoanEnabled(l))return ''
  if(!d)return '<p class="danger">Enter the start date and annual rate to calculate daily interest.</p>'
  if(d.future)return '<p>Interest starts '+date(l.start)+'</p>'
  return '<p><b>Estimated daily interest · '+cash(d.perDay)+'</b><br>Principal · '+cash(d.principal)+'<br>Unpaid interest · '+cash(d.interest)+(d.fees?'<br>Fees · '+cash(d.fees):'')+'<br>'+d.days+' days elapsed · '+d.basis+'-day basis</p>'
@@ -92,7 +98,7 @@ function leoInfo(l,b,limit,i){
 let loans=[],cloud=null,owner=null,version=null,busy=false
 function valid(data){
  const num=n=>Number.isSafeInteger(n)&&n>=0, day=d=>d===undefined||typeof d==='string'&&(!d||/^\d{4}-\d\d-\d\d$/.test(d))
- return Array.isArray(data)&&data.every(l=>typeof l.name==='string'&&l.name.trim()&&[0,1,2].includes(l.type)&&num(l.amount)&&l.amount&&num(l.limit??0)&&num(l.monthly??0)&&(l.dues===undefined||l.dues&&typeof l.dues==='object'&&!Array.isArray(l.dues)&&Object.entries(l.dues).every(([m,v])=>monthOK(m)&&num(v)))&&Number.isFinite(l.rate)&&l.rate>=0&&day(l.start)&&day(l.end)&&Array.isArray(l.events)&&l.events.every(e=>kinds.includes(e.kind)&&num(e.value)&&day(e.date))&&(!l.firstLeo||monthOK(l.firstLeo))&&num(balance(l)))
+ return Array.isArray(data)&&data.every(l=>typeof l.name==='string'&&l.name.trim()&&[0,1,2].includes(l.type)&&num(l.amount)&&l.amount&&(!l.snapshot||(l.type===1&&num(l.snapshot.original)&&l.snapshot.original>0&&num(l.snapshot.interest)&&l.snapshot.interest<=l.amount&&day(l.snapshot.asOf)&&!!l.snapshot.asOf&&l.snapshot.asOf>=l.start&&num(l.snapshot.term)&&num(l.snapshot.remaining)&&day(l.snapshot.firstDue)&&!!l.snapshot.firstDue&&l.rate>0))&&num(l.limit??0)&&num(l.monthly??0)&&(l.dues===undefined||l.dues&&typeof l.dues==='object'&&!Array.isArray(l.dues)&&Object.entries(l.dues).every(([m,v])=>monthOK(m)&&num(v)))&&Number.isFinite(l.rate)&&l.rate>=0&&day(l.start)&&day(l.end)&&Array.isArray(l.events)&&l.events.every(e=>kinds.includes(e.kind)&&num(e.value)&&day(e.date))&&(!l.firstLeo||monthOK(l.firstLeo))&&num(balance(l)))
 }
 async function save(data){
  if(!valid(data))return alert('Check amounts and dates. Payments cannot exceed the debt.')
@@ -134,7 +140,7 @@ function render(){
  let total=0,paid=0,monthly=0,cardDue=0,thisMonth=0,missing=0,log=[]
  const today=baku(),current=today.slice(0,7)
  let cards=loans.map((l,i)=>{
-  const d=daily(l,today),b=d?.total??balance(l),limit=l.limit||l.amount,ratio=l.type?1-(d?.principal??b)/l.amount:b/limit
+  const d=daily(l,today),b=d?.total??balance(l),limit=l.limit||l.amount,ratio=l.type?1-(d?.principal??b)/(l.snapshot?.original||l.amount):b/limit
   total+=b
   if(leo(l)){
    const due=l.dues?.[current]
@@ -146,7 +152,7 @@ function render(){
   }
   automatic(l).forEach(e=>log.push({...e,i}))
   l.events.forEach((e,j)=>{if(e.kind==='Payment'&&(!d||!e.date||e.date<=today)){paid+=e.value;if(e.date?.slice(0,7)===current&&e.date<=today)thisMonth+=e.value;}log.push({...e,i,j})})
-  return '<article><div class=row><h3>'+cardName(l)+'</h3><button onclick="edit('+i+')">Edit loan</button></div><small>'+types[l.type]+' · '+l.rate+'% yearly · '+ +(l.rate/12).toFixed(4)+'% monthly</small><h2>'+cash(b)+'</h2><progress max="1" value="'+Math.max(0,ratio)+'"></progress><small>'+(ratio*100).toFixed(1)+(l.type?'% repaid · Original '+cash(l.amount):'% used · Limit '+cash(limit)+' · Available '+cash(Math.max(0,limit-b)))+'</small>'+(!l.type&&b>limit?'<b class="danger">Over limit · '+cash(b-limit)+'</b>':'')+dailyInfo(l,d)+leoPayment(l,i,current,today)+leoInfo(l,b,limit,i)+'<p>'+(!leo(l)&&l.monthly?cash(l.monthly)+' monthly<br>':b&&!leo(l)?'Monthly payment not set<br>':'')+(l.start?'From '+date(l.start):'')+(l.end?' to '+date(l.end):'')+'</p><button onclick="record('+i+')">＋ Record transaction</button></article>'
+  return '<article><div class=row><h3>'+cardName(l)+'</h3><button onclick="edit('+i+')">Edit loan</button></div><small>'+types[l.type]+' · '+l.rate+'% yearly · '+ +(l.rate/12).toFixed(4)+'% monthly</small><h2>'+cash(b)+'</h2><progress max="1" value="'+Math.max(0,ratio)+'"></progress><small>'+(ratio*100).toFixed(1)+(l.type?'% repaid · Original '+cash(l.snapshot?.original||l.amount):'% used · Limit '+cash(limit)+' · Available '+cash(Math.max(0,limit-b)))+'</small>'+(!l.type&&b>limit?'<b class="danger">Over limit · '+cash(b-limit)+'</b>':'')+snapshotInfo(l)+dailyInfo(l,d)+leoPayment(l,i,current,today)+leoInfo(l,b,limit,i)+'<p>'+(!leo(l)&&l.monthly?cash(l.monthly)+' monthly<br>':b&&!leo(l)?'Monthly payment not set<br>':'')+(l.start?'From '+date(l.start):'')+(l.end?' to '+date(l.end):'')+'</p><button onclick="record('+i+')">＋ Record transaction</button></article>'
  }).join('')
  view.innerHTML='<div class=hero><small>Total outstanding</small><h1>'+cash(total)+'</h1><div class=row><div><small>Total paid</small><b>'+cash(paid)+'</b></div><div><small>Paid this month</small><b>'+cash(thisMonth)+'</b></div><div><small>Monthly budget · '+current+'</small><b>'+(missing&&!monthly&&!cardDue?'Incomplete':cash(monthly+cardDue))+'</b></div></div><small style="margin-top:14px">Fixed payments '+cash(monthly)+' · Leo Bank payments '+cash(cardDue)+'</small>'+(missing?'<small>Partial budget · '+missing+' missing payment amount(s)</small>':'')+'</div><section><h2>My loans · '+loans.length+'</h2></section>'+(cards||'<article class=empty><h3>Start your loan book</h3><p>Track a credit card, bank loan or money borrowed from someone.</p><button onclick="edit()">Add your first loan</button> <button onclick="backup()">Restore backup</button></article>')+'<section><h2>Activity</h2></section>'+ (log.reverse().sort((a,b)=>(b.date||'').localeCompare(a.date||'')).map(e=>'<div class="entry row"><div>'+cardName(loans[e.i])+' · '+e.kind+'<small>'+date(e.date)+'</small></div>'+(e.j===undefined?'<b>+'+cash(e.value)+'</b>':'<button onclick="record('+e.i+','+e.j+')">'+cash(delta(e))+' ›</button>')+'</div>').join('')||'<small>No transactions yet</small>')
 }
@@ -160,12 +166,17 @@ const field=(name,label,v='',type='number',required=false)=>'<label>'+label+'<in
 const pick=(name,label,options,v)=>'<label>'+label+'<select name="'+name+'">'+options.map(x=>'<option '+(x===v?'selected':'')+'>'+x+'</option>').join('')+'</select></label>'
 function edit(i){
  const data=structuredClone(loans),l=data[i]||{events:[]}
- modal(i==null?'Add loan':'Edit loan',pick('type','Loan type',types,types[l.type])+field('name','Bank or person',l.name,'text',true)+field('holder','Cardholder (optional)',l.holder,'text')+field('amount','Initial amount borrowed (AZN)',l.amount?l.amount/100:'','number',true)+field('limit','Card limit (AZN, defaults to initial amount)',l.limit?l.limit/100:'')+'<div id="leoOptions">'+field('firstLeo','Leo Bank · First automatic interest month',l.firstLeo,'month')+'<small>2.25% on the 1st, before that day’s payments. Undated entries count as opening transactions. A dated manual interest replaces that month’s automatic charge.</small></div>'+field('rate','Annual interest (%)',l.rate??0,'number',true)+pick('basis','Daily interest · days per year',['365','360'],String(l.basis||365))+field('monthly','Monthly payment (AZN, optional)',l.monthly?l.monthly/100:'')+field('start','Start date',l.start,'date')+field('end','Expiration date',l.end,'date'),f=>{
+ modal(i==null?'Add loan':'Edit loan',pick('type','Loan type',types,types[l.type])+field('name','Bank or person',l.name,'text',true)+field('holder','Cardholder (optional)',l.holder,'text')+field('amount',l.snapshot?'Opening balance including interest (AZN)':'Initial amount borrowed (AZN)',l.amount?l.amount/100:'','number',true)+(l.snapshot?field('asOf','Balance date',l.snapshot.asOf,'date',true)+field('openingInterest','Interest included (AZN)',l.snapshot.interest/100,'number',true):'')+field('limit','Card limit (AZN, defaults to initial amount)',l.limit?l.limit/100:'')+'<div id="leoOptions">'+field('firstLeo','Leo Bank · First automatic interest month',l.firstLeo,'month')+'<small>2.25% on the 1st, before that day’s payments. Undated entries count as opening transactions. A dated manual interest replaces that month’s automatic charge.</small></div>'+field('rate','Annual interest (%)',l.rate??0,'number',true)+pick('basis','Daily interest · days per year',['365','360'],String(l.basis||365))+field('monthly','Monthly payment (AZN, optional)',l.monthly?l.monthly/100:'')+field('start','Start date',l.start,'date')+field('end','Expiration date',l.end,'date'),f=>{
  if(f.end&&f.start>f.end)return alert('Check the date range.')
  if(leo({name:f.name,type:types.indexOf(f.type)})){
   if(!monthOK(f.firstLeo)||f.start&&f.firstLeo+'-01'<=f.start)return alert('Choose a first charge month after the opening month.')
   f.rate=27
  }else delete f.firstLeo
+ if(l.snapshot){
+  if(f.type!==types[1]||!f.start||f.asOf<f.start||f.asOf>baku()||l.events.some(e=>e.date<f.asOf)||!+f.rate||cents(f.openingInterest)>cents(f.amount))return alert('Check the loan type, dates, rate and included interest.')
+  f.snapshot={...l.snapshot,asOf:f.asOf,interest:cents(f.openingInterest)}
+  delete f.asOf;delete f.openingInterest
+ }
  data[i??data.length]={...f,dues:l.dues,type:types.indexOf(f.type),amount:cents(f.amount),limit:cents(f.limit),monthly:cents(f.monthly||0),rate:+f.rate,events:l.events};save(data)
  },i==null?null:()=>save(data.filter((_,j)=>j!==i)))
  const form=box.querySelector('form'),sel=form.elements.namedItem('type')
@@ -173,7 +184,7 @@ function edit(i){
  let previous=rate.value
  function options(){
   const active=leo({name:fields.namedItem('name').value,type:sel.selectedIndex})
-  const dailyLoan=kb({name:fields.namedItem('name').value,type:sel.selectedIndex})
+  const dailyLoan=!!l.snapshot||kb({name:fields.namedItem('name').value,type:sel.selectedIndex})
   fields.basis.parentElement.style.display=dailyLoan?'block':'none'
   fields.basis.disabled=!dailyLoan
   fields.start.required=dailyLoan
@@ -192,8 +203,8 @@ function edit(i){
 }
 function record(i,j){
  const data=structuredClone(loans),l=data[i],e=l.events[j],now=new Date()
- modal(cardName(l),pick('kind','Transaction',kb(l)&&e?.kind!=='Interest'?kinds.filter(k=>k!=='Interest'):kinds,e?.kind)+field('value','Amount (AZN)',e?e.value/100:'','number',true)+field('date',kb(l)?'Transaction date':'Date (optional)',e?e.date:baku(),'date',kb(l)),f=>{
- if(kb(l)&&(!f.date||f.date<l.start||f.date>baku()))return alert('Enter a date from the start of the loan through today.')
+ modal(cardName(l),pick('kind','Transaction',dailyLoanEnabled(l)&&e?.kind!=='Interest'?kinds.filter(k=>k!=='Interest'):kinds,e?.kind)+field('value','Amount (AZN)',e?e.value/100:'','number',true)+field('date',dailyLoanEnabled(l)?'Transaction date':'Date (optional)',e?e.date:baku(),'date',dailyLoanEnabled(l)),f=>{
+ if(dailyLoanEnabled(l)&&(!f.date||f.date<(l.snapshot?.asOf||l.start)||f.date>baku()))return alert('Enter a date from the opening balance date through today.')
  if(!cents(f.value))return alert('Enter a positive amount.')
  l.events[j??l.events.length]={...f,value:cents(f.value)};save(data)
  },e?()=>{l.events.splice(j,1);save(data)}:null)
