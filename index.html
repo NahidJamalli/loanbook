@@ -31,9 +31,10 @@ function automatic(l,today=baku()){
  for(let m=l.firstLeo;m<=today.slice(0,7);m=nextMonth(m)){
   const d=m+'-01'
   while(j<rows.length&&(rows[j].date||'')<d)debt+=delta(rows[j++])
-  const value=charge(debt)
+  const reported=l.bankInterest?.[m]
+  const value=reported??charge(debt)
   if(value&&!manual.has(m)){
-   out.push({date:d,value,kind:'Auto interest · 2.25%'})
+   out.push({date:d,value,kind:reported==null?'Auto interest · 2.25%':'Bank interest'})
    debt+=value
   }
  }
@@ -92,13 +93,14 @@ document.addEventListener('visibilitychange',refreshDay)
 function leoInfo(l,b,limit,i){
  if(!leo(l))return ''
  if(!l.firstLeo)return '<p><button onclick="edit('+i+')">Set up Leo Bank interest</button></p>'
- const m=[l.firstLeo,nextMonth(baku().slice(0,7))].sort().pop(),fee=charge(b)
+ const m=[l.firstLeo,nextMonth(baku().slice(0,7))].sort().pop(),reported=l.bankInterest?.[m],fee=reported??charge(b)
+ if(reported!=null)return '<p><b>Bank-reported accrued interest · '+cash(fee)+'</b><br>Payoff including interest · '+cash(b+fee)+'<br>Expected posting · '+date(m+'-01')+'<br>After posting · '+(b+fee>limit?'Over limit '+cash(b+fee-limit):'Available '+cash(limit-b-fee))+'</p>'
  return '<p><b>Estimated interest · '+date(m+'-01')+'</b><br>'+cash(fee)+' · 2.25% of current debt<br>After interest · '+(b+fee>limit?'Over limit '+cash(b+fee-limit):'Available '+cash(limit-b-fee))+'</p>'
 }
 let loans=JSON.parse(localStorage.getItem(key)||'[]')
 function valid(data){
  const num=n=>Number.isSafeInteger(n)&&n>=0, day=d=>d===undefined||typeof d==='string'&&(!d||/^\d{4}-\d\d-\d\d$/.test(d))
- return Array.isArray(data)&&data.every(l=>typeof l.name==='string'&&l.name.trim()&&[0,1,2].includes(l.type)&&num(l.amount)&&l.amount&&(!l.snapshot||(l.type===1&&num(l.snapshot.original)&&l.snapshot.original>0&&num(l.snapshot.interest)&&l.snapshot.interest<=l.amount&&day(l.snapshot.asOf)&&!!l.snapshot.asOf&&l.snapshot.asOf>=l.start&&num(l.snapshot.term)&&num(l.snapshot.remaining)&&day(l.snapshot.firstDue)&&!!l.snapshot.firstDue&&l.rate>0))&&num(l.limit??0)&&num(l.monthly??0)&&(l.dues===undefined||l.dues&&typeof l.dues==='object'&&!Array.isArray(l.dues)&&Object.entries(l.dues).every(([m,v])=>monthOK(m)&&num(v)))&&Number.isFinite(l.rate)&&l.rate>=0&&day(l.start)&&day(l.end)&&Array.isArray(l.events)&&l.events.every(e=>kinds.includes(e.kind)&&num(e.value)&&day(e.date))&&(!l.firstLeo||monthOK(l.firstLeo))&&num(balance(l)))
+ return Array.isArray(data)&&data.every(l=>typeof l.name==='string'&&l.name.trim()&&[0,1,2].includes(l.type)&&num(l.amount)&&l.amount&&(!l.snapshot||(l.type===1&&num(l.snapshot.original)&&l.snapshot.original>0&&num(l.snapshot.interest)&&l.snapshot.interest<=l.amount&&day(l.snapshot.asOf)&&!!l.snapshot.asOf&&l.snapshot.asOf>=l.start&&num(l.snapshot.term)&&num(l.snapshot.remaining)&&day(l.snapshot.firstDue)&&!!l.snapshot.firstDue&&l.rate>0))&&num(l.limit??0)&&num(l.monthly??0)&&[l.bankInterest,l.minimumPaid].every((map,i)=>map===undefined||map&&typeof map==='object'&&!Array.isArray(map)&&Object.entries(map).every(([m,v])=>monthOK(m)&&(i?typeof v==='boolean':num(v))))&&(l.dues===undefined||l.dues&&typeof l.dues==='object'&&!Array.isArray(l.dues)&&Object.entries(l.dues).every(([m,v])=>monthOK(m)&&num(v)))&&Number.isFinite(l.rate)&&l.rate>=0&&day(l.start)&&day(l.end)&&Array.isArray(l.events)&&l.events.every(e=>kinds.includes(e.kind)&&num(e.value)&&day(e.date))&&(!l.firstLeo||monthOK(l.firstLeo))&&num(balance(l)))
 }
 function save(data){
  if(!valid(data))return alert('Check amounts and dates. Payments cannot exceed the debt.')
@@ -109,19 +111,24 @@ function leoPayment(l,i,current,today){
  if(!leo(l))return ''
  const due=l.dues?.[current]
  const paid=l.events.filter(e=>e.kind==='Payment'&&e.date?.slice(0,7)===current&&e.date<=today).reduce((s,e)=>s+e.value,0)
- return '<div style="border-block:1px solid #dce5df;padding:14px 0"><small>Required payment · '+current+'</small><b>'+(due==null?'Not entered':cash(due))+'</b><p>Paid this month · '+cash(paid)+(due==null?'':'<br>Remaining · '+cash(Math.max(0,due-paid)))+'</p><button onclick="setDue('+i+')">Set monthly payment</button></div>'
+ return '<div style="border-block:1px solid #dce5df;padding:14px 0"><small>Required payment · '+current+'</small><b>'+(l.minimumPaid?.[current]?'Minimum paid · bank confirmed':due==null?'Not entered':cash(due))+'</b><p>Paid this month · '+cash(paid)+(l.minimumPaid?.[current]||due==null?'':'<br>Remaining · '+cash(Math.max(0,due-paid)))+'</p><button onclick="setDue('+i+')">Set monthly payment</button></div>'
 }
 function setDue(i){
  const data=structuredClone(loans),l=data[i],current=baku().slice(0,7)
- const dues=l.dues??={}
- modal(cardName(l),'<p>Enter the amount requested by the bank for this month. This does not record a transaction or change your balance.</p>'+field('period','Month',current,'month',true)+field('due','Required payment (AZN)',undefined,'number')+'<small>Use 0 if nothing is due. Clear the amount to remove it. Each month is independent.</small><br>',f=>{
+ const dues=l.dues??={},bank=l.bankInterest??={},confirmed=l.minimumPaid??={}
+ modal(cardName(l),'<p>Enter the amount requested by the bank for this month. This does not record a transaction or change your balance.</p>'+field('period','Month',current,'month',true)+field('due','Required payment (AZN)',undefined,'number')+'<label><input style="width:auto" type="checkbox" name="confirmed"> Minimum paid according to bank</label>'+field('reported','Interest to post on the 1st of the following month (AZN)',undefined,'number')+'<small>Leave interest blank to estimate it from the balance. A bank amount replaces the estimate.</small><small>Use 0 if nothing is due. Clear the amount to remove it. Each month is independent.</small><br>',f=>{
   if(!monthOK(f.period))return alert('Choose a valid month.')
+  const posting=nextMonth(f.period)
+  if(f.reported==='')delete bank[posting]
+  else bank[posting]=cents(f.reported)
+  if(f.confirmed)confirmed[f.period]=true
+  else delete confirmed[f.period]
   if(f.due==='')delete dues[f.period]
   else dues[f.period]=cents(f.due)
   save(data)
  })
  const fields=box.querySelector('form').elements
- fields.period.onchange=()=>{const v=dues[fields.period.value];fields.due.value=v==null?'':(v/100).toFixed(2)}
+ fields.period.onchange=()=>{const m=fields.period.value,v=dues[m],r=monthOK(m)?bank[nextMonth(m)]:null;fields.confirmed.checked=!!confirmed[m];fields.reported.value=r==null?'':(r/100).toFixed(2);fields.due.value=v==null?'':(v/100).toFixed(2)}
  fields.period.onchange()
 }
 function render(){
@@ -136,7 +143,7 @@ function render(){
    else if(b>0)missing++
   }else if(b>0){
    if(l.monthly)monthly+=l.monthly
-   else missing++
+   else if(!l.minimumPaid?.[current])missing++
   }
   automatic(l).forEach(e=>log.push({...e,i}))
   l.events.forEach((e,j)=>{if(e.kind==='Payment'&&(!d||!e.date||e.date<=today)){paid+=e.value;if(e.date?.slice(0,7)===current&&e.date<=today)thisMonth+=e.value;}log.push({...e,i,j})})
@@ -165,7 +172,7 @@ function edit(i){
   f.snapshot={...l.snapshot,asOf:f.asOf,interest:cents(f.openingInterest)}
   delete f.asOf;delete f.openingInterest
  }
- data[i??data.length]={...f,dues:l.dues,type:types.indexOf(f.type),amount:cents(f.amount),limit:cents(f.limit),monthly:cents(f.monthly||0),rate:+f.rate,events:l.events};save(data)
+ data[i??data.length]={...f,bankInterest:l.bankInterest,minimumPaid:l.minimumPaid,dues:l.dues,type:types.indexOf(f.type),amount:cents(f.amount),limit:cents(f.limit),monthly:cents(f.monthly||0),rate:+f.rate,events:l.events};save(data)
  },i==null?null:()=>save(data.filter((_,j)=>j!==i)))
  const form=box.querySelector('form'),sel=form.elements.namedItem('type')
  const fields=form.elements,month=fields.firstLeo,rate=fields.rate
