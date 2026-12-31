@@ -6,7 +6,7 @@
 </style>
 <nav><header><b>Loanbook</b><button onclick="backup()">Backup & restore</button></header></nav>
 <main><section><h1>Loan overview</h1><button class="primary" onclick="edit()">＋ Add loan</button></section><div id="view"></div>
-<p>Records stay in this browser on this device. Download a backup before clearing browser data. Leo Bank automatic interest appears in Activity. Monthly budget uses entered payments. For Leo Bank cards without a fixed payment, it includes estimated interest for next month. This is not a bank minimum.</p></main>
+<p>Records stay in this browser on this device. Download a backup before clearing browser data. Leo Bank automatic interest appears in Activity. Monthly budget includes fixed payments and the Leo Bank amounts entered for this month. Interest is shown separately.</p></main>
 <dialog id="box"></dialog>
 <script>
 const key='loanbook1', types=['Credit card','Cash loan','Personal borrowing'], kinds=['Payment','Interest','Fee','Additional borrowing','Balance credit']
@@ -92,30 +92,51 @@ function leoInfo(l,b,limit,i){
 let loans=JSON.parse(localStorage.getItem(key)||'[]')
 function valid(data){
  const num=n=>Number.isSafeInteger(n)&&n>=0, day=d=>d===undefined||typeof d==='string'&&(!d||/^\d{4}-\d\d-\d\d$/.test(d))
- return Array.isArray(data)&&data.every(l=>typeof l.name==='string'&&l.name.trim()&&[0,1,2].includes(l.type)&&num(l.amount)&&l.amount&&num(l.limit??0)&&num(l.monthly??0)&&Number.isFinite(l.rate)&&l.rate>=0&&day(l.start)&&day(l.end)&&Array.isArray(l.events)&&l.events.every(e=>kinds.includes(e.kind)&&num(e.value)&&day(e.date))&&(!l.firstLeo||monthOK(l.firstLeo))&&num(balance(l)))
+ return Array.isArray(data)&&data.every(l=>typeof l.name==='string'&&l.name.trim()&&[0,1,2].includes(l.type)&&num(l.amount)&&l.amount&&num(l.limit??0)&&num(l.monthly??0)&&(l.dues===undefined||l.dues&&typeof l.dues==='object'&&!Array.isArray(l.dues)&&Object.entries(l.dues).every(([m,v])=>monthOK(m)&&num(v)))&&Number.isFinite(l.rate)&&l.rate>=0&&day(l.start)&&day(l.end)&&Array.isArray(l.events)&&l.events.every(e=>kinds.includes(e.kind)&&num(e.value)&&day(e.date))&&(!l.firstLeo||monthOK(l.firstLeo))&&num(balance(l)))
 }
 function save(data){
  if(!valid(data))return alert('Check amounts and dates. Payments cannot exceed the debt.')
  try{localStorage.setItem(key,JSON.stringify(data))}catch{return alert('Unable to save. Check browser storage.')}
  loans=data;box.close();render()
 }
+function leoPayment(l,i,current,today){
+ if(!leo(l))return ''
+ const due=l.dues?.[current]
+ const paid=l.events.filter(e=>e.kind==='Payment'&&e.date?.slice(0,7)===current&&e.date<=today).reduce((s,e)=>s+e.value,0)
+ return '<div style="border-block:1px solid #dce5df;padding:14px 0"><small>Required payment · '+current+'</small><b>'+(due==null?'Not entered':cash(due))+'</b><p>Paid this month · '+cash(paid)+(due==null?'':'<br>Remaining · '+cash(Math.max(0,due-paid)))+'</p><button onclick="setDue('+i+')">Set monthly payment</button></div>'
+}
+function setDue(i){
+ const data=structuredClone(loans),l=data[i],current=baku().slice(0,7)
+ const dues=l.dues??={}
+ modal(cardName(l),'<p>Enter the amount requested by the bank for this month. This does not record a transaction or change your balance.</p>'+field('period','Month',current,'month',true)+field('due','Required payment (AZN)',undefined,'number')+'<small>Use 0 if nothing is due. Clear the amount to remove it. Each month is independent.</small><br>',f=>{
+  if(!monthOK(f.period))return alert('Choose a valid month.')
+  if(f.due==='')delete dues[f.period]
+  else dues[f.period]=cents(f.due)
+  save(data)
+ })
+ const fields=box.querySelector('form').elements
+ fields.period.onchange=()=>{const v=dues[fields.period.value];fields.due.value=v==null?'':(v/100).toFixed(2)}
+ fields.period.onchange()
+}
 function render(){
- let total=0,paid=0,monthly=0,estimate=0,thisMonth=0,missing=0,log=[]
- const today=baku(),current=today.slice(0,7),next=nextMonth(current)
+ let total=0,paid=0,monthly=0,cardDue=0,thisMonth=0,missing=0,log=[]
+ const today=baku(),current=today.slice(0,7)
  let cards=loans.map((l,i)=>{
   const d=daily(l,today),b=d?.total??balance(l),limit=l.limit||l.amount,ratio=l.type?1-(d?.principal??b)/l.amount:b/limit
   total+=b
-  if(b>0){
+  if(leo(l)){
+   const due=l.dues?.[current]
+   if(due!=null)cardDue+=due
+   else if(b>0)missing++
+  }else if(b>0){
    if(l.monthly)monthly+=l.monthly
-   else if(leo(l)&&monthOK(l.firstLeo)){
-    if(l.firstLeo<=next)estimate+=charge(b)
-   }else missing++
+   else missing++
   }
   automatic(l).forEach(e=>log.push({...e,i}))
   l.events.forEach((e,j)=>{if(e.kind==='Payment'&&(!d||!e.date||e.date<=today)){paid+=e.value;if(e.date?.slice(0,7)===current&&e.date<=today)thisMonth+=e.value;}log.push({...e,i,j})})
-  return '<article><div class=row><h3>'+cardName(l)+'</h3><button onclick="edit('+i+')">Edit loan</button></div><small>'+types[l.type]+' · '+l.rate+'% yearly · '+ +(l.rate/12).toFixed(4)+'% monthly</small><h2>'+cash(b)+'</h2><progress max="1" value="'+Math.max(0,ratio)+'"></progress><small>'+(ratio*100).toFixed(1)+(l.type?'% repaid · Original '+cash(l.amount):'% used · Limit '+cash(limit)+' · Available '+cash(Math.max(0,limit-b)))+'</small>'+(!l.type&&b>limit?'<b class="danger">Over limit · '+cash(b-limit)+'</b>':'')+dailyInfo(l,d)+leoInfo(l,b,limit,i)+'<p>'+(l.monthly?cash(l.monthly)+' monthly<br>':b&&!leo(l)?'Monthly payment not set<br>':'')+(l.start?'From '+date(l.start):'')+(l.end?' to '+date(l.end):'')+'</p><button onclick="record('+i+')">＋ Record transaction</button></article>'
+  return '<article><div class=row><h3>'+cardName(l)+'</h3><button onclick="edit('+i+')">Edit loan</button></div><small>'+types[l.type]+' · '+l.rate+'% yearly · '+ +(l.rate/12).toFixed(4)+'% monthly</small><h2>'+cash(b)+'</h2><progress max="1" value="'+Math.max(0,ratio)+'"></progress><small>'+(ratio*100).toFixed(1)+(l.type?'% repaid · Original '+cash(l.amount):'% used · Limit '+cash(limit)+' · Available '+cash(Math.max(0,limit-b)))+'</small>'+(!l.type&&b>limit?'<b class="danger">Over limit · '+cash(b-limit)+'</b>':'')+dailyInfo(l,d)+leoPayment(l,i,current,today)+leoInfo(l,b,limit,i)+'<p>'+(!leo(l)&&l.monthly?cash(l.monthly)+' monthly<br>':b&&!leo(l)?'Monthly payment not set<br>':'')+(l.start?'From '+date(l.start):'')+(l.end?' to '+date(l.end):'')+'</p><button onclick="record('+i+')">＋ Record transaction</button></article>'
  }).join('')
- view.innerHTML='<div class=hero><small>Total outstanding</small><h1>'+cash(total)+'</h1><div class=row><div><small>Total paid</small><b>'+cash(paid)+'</b></div><div><small>Paid this month</small><b>'+cash(thisMonth)+'</b></div><div><small>Monthly budget</small><b>'+(missing&&!monthly&&!estimate?'Not set':cash(monthly+estimate))+'</b></div></div>'+(estimate?'<small style="margin-top:14px">Fixed payments '+cash(monthly)+' + estimated Leo Bank interest '+cash(estimate)+'</small>':'')+(missing?'<small>Missing monthly payment on '+missing+' loan(s). Use Edit loan to set it.</small>':'')+'</div><section><h2>My loans · '+loans.length+'</h2></section>'+(cards||'<article class=empty><h3>Start your loan book</h3><p>Track a credit card, bank loan or money borrowed from someone.</p><button onclick="edit()">Add your first loan</button> <button onclick="backup()">Restore backup</button></article>')+'<section><h2>Activity</h2></section>'+ (log.reverse().sort((a,b)=>(b.date||'').localeCompare(a.date||'')).map(e=>'<div class="entry row"><div>'+cardName(loans[e.i])+' · '+e.kind+'<small>'+date(e.date)+'</small></div>'+(e.j===undefined?'<b>+'+cash(e.value)+'</b>':'<button onclick="record('+e.i+','+e.j+')">'+cash(delta(e))+' ›</button>')+'</div>').join('')||'<small>No transactions yet</small>')
+ view.innerHTML='<div class=hero><small>Total outstanding</small><h1>'+cash(total)+'</h1><div class=row><div><small>Total paid</small><b>'+cash(paid)+'</b></div><div><small>Paid this month</small><b>'+cash(thisMonth)+'</b></div><div><small>Monthly budget · '+current+'</small><b>'+(missing&&!monthly&&!cardDue?'Incomplete':cash(monthly+cardDue))+'</b></div></div><small style="margin-top:14px">Fixed payments '+cash(monthly)+' · Leo Bank payments '+cash(cardDue)+'</small>'+(missing?'<small>Partial budget · '+missing+' missing payment amount(s)</small>':'')+'</div><section><h2>My loans · '+loans.length+'</h2></section>'+(cards||'<article class=empty><h3>Start your loan book</h3><p>Track a credit card, bank loan or money borrowed from someone.</p><button onclick="edit()">Add your first loan</button> <button onclick="backup()">Restore backup</button></article>')+'<section><h2>Activity</h2></section>'+ (log.reverse().sort((a,b)=>(b.date||'').localeCompare(a.date||'')).map(e=>'<div class="entry row"><div>'+cardName(loans[e.i])+' · '+e.kind+'<small>'+date(e.date)+'</small></div>'+(e.j===undefined?'<b>+'+cash(e.value)+'</b>':'<button onclick="record('+e.i+','+e.j+')">'+cash(delta(e))+' ›</button>')+'</div>').join('')||'<small>No transactions yet</small>')
 }
 function modal(title,body,submit,remove){
  box.innerHTML='<div class=row><h2>'+title+'</h2><button onclick="box.close()">Close</button></div><br><form>'+body+(submit?'<button class=primary>Save</button>':'')+(remove?' <button type=button class=danger>Delete</button>':'')+'</form>'
@@ -133,7 +154,7 @@ function edit(i){
   if(!monthOK(f.firstLeo)||f.start&&f.firstLeo+'-01'<=f.start)return alert('Choose a first charge month after the opening month.')
   f.rate=27
  }else delete f.firstLeo
- data[i??data.length]={...f,type:types.indexOf(f.type),amount:cents(f.amount),limit:cents(f.limit),monthly:cents(f.monthly),rate:+f.rate,events:l.events};save(data)
+ data[i??data.length]={...f,dues:l.dues,type:types.indexOf(f.type),amount:cents(f.amount),limit:cents(f.limit),monthly:cents(f.monthly||0),rate:+f.rate,events:l.events};save(data)
  },i==null?null:()=>save(data.filter((_,j)=>j!==i)))
  const form=box.querySelector('form'),sel=form.elements.namedItem('type')
  const fields=form.elements,month=fields.firstLeo,rate=fields.rate
@@ -148,7 +169,8 @@ function edit(i){
   fields.limit.parentElement.style.display=sel.selectedIndex?'none':'block'
   form.querySelector('#leoOptions').hidden=!active
   month.disabled=!active
-  fields.monthly.placeholder=active?'Blank uses estimated interest in budget':'Optional'
+  fields.monthly.parentElement.style.display=active?'none':'block'
+  fields.monthly.disabled=active
   month.required=active
   if(active&&!rate.readOnly){previous=rate.value;rate.value=27;if(!month.value)month.value=nextMonth(baku().slice(0,7))}
   if(!active&&rate.readOnly)rate.value=previous
