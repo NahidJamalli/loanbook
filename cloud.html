@@ -23,9 +23,10 @@ function nextMonth(m){
  return new Date(Date.UTC(y,n,1)).toISOString().slice(0,7)
 }
 const charge=b=>Math.floor((Math.max(0,b)*9+200)/400)
+const eventDay=e=>e.date||(monthOK(e.paymentMonth)?e.paymentMonth+'-01':'')
 function automatic(l,today=baku()){
  if(!leo(l)||!monthOK(l.firstLeo))return []
- const rows=[...l.events].sort((a,b)=>(a.date||'').localeCompare(b.date||''))
+ const rows=l.events.map(e=>({...e,date:eventDay(e)})).sort((a,b)=>(a.date||'').localeCompare(b.date||''))
  const manual=new Set(rows.filter(e=>e.kind==='Interest'&&e.date).map(e=>e.date.slice(0,7)))
  let debt=l.amount,j=0,out=[]
  for(let m=l.firstLeo;m<=today.slice(0,7);m=nextMonth(m)){
@@ -100,7 +101,7 @@ function leoInfo(l,b,limit,i){
 let loans=[],cloud=null,owner=null,version=null,busy=false
 function valid(data){
  const num=n=>Number.isSafeInteger(n)&&n>=0, day=d=>d===undefined||typeof d==='string'&&(!d||/^\d{4}-\d\d-\d\d$/.test(d))
- return Array.isArray(data)&&data.every(l=>typeof l.name==='string'&&l.name.trim()&&[0,1,2].includes(l.type)&&num(l.amount)&&l.amount&&(!l.snapshot||(l.type===1&&num(l.snapshot.original)&&l.snapshot.original>0&&num(l.snapshot.interest)&&l.snapshot.interest<=l.amount&&day(l.snapshot.asOf)&&!!l.snapshot.asOf&&l.snapshot.asOf>=l.start&&num(l.snapshot.term)&&num(l.snapshot.remaining)&&day(l.snapshot.firstDue)&&!!l.snapshot.firstDue&&l.rate>0))&&num(l.limit??0)&&num(l.monthly??0)&&[l.bankInterest,l.minimumPaid,l.closings,l.penalties].every((map,i)=>map===undefined||map&&typeof map==='object'&&!Array.isArray(map)&&Object.entries(map).every(([m,v])=>monthOK(m)&&(i===1?typeof v==='boolean':num(v))))&&(l.dues===undefined||l.dues&&typeof l.dues==='object'&&!Array.isArray(l.dues)&&Object.entries(l.dues).every(([m,v])=>monthOK(m)&&num(v)))&&Number.isFinite(l.rate)&&l.rate>=0&&day(l.start)&&day(l.end)&&Array.isArray(l.events)&&l.events.every(e=>kinds.includes(e.kind)&&num(e.value)&&day(e.date))&&(!l.firstLeo||monthOK(l.firstLeo))&&num(balance(l)))
+ return Array.isArray(data)&&data.every(l=>typeof l.name==='string'&&l.name.trim()&&[0,1,2].includes(l.type)&&num(l.amount)&&l.amount&&(!l.snapshot||(l.type===1&&num(l.snapshot.original)&&l.snapshot.original>0&&num(l.snapshot.interest)&&l.snapshot.interest<=l.amount&&day(l.snapshot.asOf)&&!!l.snapshot.asOf&&l.snapshot.asOf>=l.start&&num(l.snapshot.term)&&num(l.snapshot.remaining)&&day(l.snapshot.firstDue)&&!!l.snapshot.firstDue&&l.rate>0))&&num(l.limit??0)&&num(l.monthly??0)&&[l.bankInterest,l.minimumPaid,l.closings,l.penalties].every((map,i)=>map===undefined||map&&typeof map==='object'&&!Array.isArray(map)&&Object.entries(map).every(([m,v])=>monthOK(m)&&(i===1?typeof v==='boolean':num(v))))&&(l.dues===undefined||l.dues&&typeof l.dues==='object'&&!Array.isArray(l.dues)&&Object.entries(l.dues).every(([m,v])=>monthOK(m)&&num(v)))&&Number.isFinite(l.rate)&&l.rate>=0&&day(l.start)&&day(l.end)&&Array.isArray(l.events)&&l.events.every(e=>kinds.includes(e.kind)&&num(e.value)&&day(e.date)&&(e.paymentMonth===undefined||monthOK(e.paymentMonth)))&&(!l.firstLeo||monthOK(l.firstLeo))&&num(balance(l)))
 }
 async function save(data){
  if(!valid(data))return alert('Check amounts and dates. Payments cannot exceed the debt.')
@@ -122,7 +123,7 @@ async function save(data){
 function minimum(l,m,today=baku()){
  const first=m+'-01',closing=new Date(Date.parse(first)-86400000).toISOString().slice(0,10)
  const through=closing<today?closing:today
- const rows=l.events.filter(e=>!e.date||e.date<=through)
+ const rows=l.events.filter(e=>eventDay(e)<=through)
  const prior=l.closings?.[m]??(l.start&&l.start<=through?Math.max(0,[...rows,...automatic(l,through)].reduce((sum,e)=>sum+delta(e),l.amount)):null)
  const posted=l.events.filter(e=>e.kind==='Interest'&&e.date?.slice(0,7)===m)
  const interest=posted.length?posted.reduce((sum,e)=>sum+e.value,0):l.bankInterest?.[m]??(l.firstLeo&&m>=l.firstLeo&&prior!=null?charge(prior):0)
@@ -135,7 +136,7 @@ function leoPayment(l,i,current,today){
  if(!leo(l))return ''
  const {due,prior,closing,interest,penalty}=minimum(l,current,today)
  const next=minimum(l,nextMonth(current),today)
- const paid=l.events.filter(e=>e.kind==='Payment'&&e.date?.slice(0,7)===current&&e.date<=today).reduce((s,e)=>s+e.value,0)
+ const paid=l.events.filter(e=>e.kind==='Payment'&&eventDay(e).slice(0,7)===current&&eventDay(e)<=today).reduce((s,e)=>s+e.value,0)
  const confirmed=l.minimumPaid?.[current]
  return '<div style="border-block:1px solid #dce5df;padding:14px 0"><small>Minimum payment · '+current+'</small><b>'+(due==null?'Amount unknown':cash(due))+'</b><small>'+(l.dues?.[current]!=null?'Bank override':date(closing)+' balance · '+(prior==null?'Not recorded':cash(prior))+'<br>Interest and penalties · '+cash(interest+penalty))+'</small><p>Paid this month · '+cash(paid)+(confirmed?'<br>Minimum paid · bank confirmed':due==null?'':'<br>Remaining · '+cash(Math.max(0,due-paid)))+'</p>'+(next.due==null?'':'<p>Next minimum estimate · '+cash(next.due)+'</p>')+'<button onclick="setDue('+i+')">Set monthly payment</button></div>'
 }
@@ -176,10 +177,10 @@ function render(){
    else if(!l.minimumPaid?.[current])missing++
   }
   automatic(l).forEach(e=>log.push({...e,i}))
-  l.events.forEach((e,j)=>{if(e.kind==='Payment'&&(!d||!e.date||e.date<=today)){paid+=e.value;if(e.date?.slice(0,7)===current&&e.date<=today)thisMonth+=e.value;}log.push({...e,i,j})})
+  l.events.forEach((e,j)=>{if(e.kind==='Payment'&&(!d||!e.date||e.date<=today)){paid+=e.value;if(eventDay(e).slice(0,7)===current&&eventDay(e)<=today)thisMonth+=e.value;}log.push({...e,i,j})})
   return '<article><div class=row><h3>'+cardName(l)+'</h3><button onclick="edit('+i+')">Edit loan</button></div><small>'+types[l.type]+' · '+l.rate+'% yearly · '+ +(l.rate/12).toFixed(4)+'% monthly</small><h2>'+cash(b)+'</h2><progress max="1" value="'+Math.max(0,ratio)+'"></progress><small>'+(ratio*100).toFixed(1)+(l.type?'% repaid · Original '+cash(l.snapshot?.original||l.amount):'% used · Limit '+cash(limit)+' · Available '+cash(Math.max(0,limit-b)))+'</small>'+(!l.type&&b>limit?'<b class="danger">Over limit · '+cash(b-limit)+'</b>':'')+snapshotInfo(l)+dailyInfo(l,d)+leoPayment(l,i,current,today)+leoInfo(l,b,limit,i)+'<p>'+(!leo(l)&&l.monthly?cash(l.monthly)+' monthly<br>':b&&!leo(l)?'Monthly payment not set<br>':'')+(l.start?'From '+date(l.start):'')+(l.end?' to '+date(l.end):'')+'</p><button onclick="record('+i+')">＋ Record transaction</button></article>'
  }).join('')
- view.innerHTML='<div class=hero><small>Total outstanding</small><h1>'+cash(total)+'</h1><div class=row><div><small>Total paid</small><b>'+cash(paid)+'</b></div><div><small>Paid this month</small><b>'+cash(thisMonth)+'</b></div><div><small>Monthly budget · '+current+'</small><b>'+(missing&&!monthly&&!cardDue?'Incomplete':cash(monthly+cardDue))+'</b></div></div><small style="margin-top:14px">Fixed payments '+cash(monthly)+' · Leo Bank payments '+cash(cardDue)+'</small>'+(missing?'<small>Partial budget · '+missing+' missing payment amount(s)</small>':'')+'</div><section><h2>My loans · '+loans.length+'</h2></section>'+(cards||'<article class=empty><h3>Start your loan book</h3><p>Track a credit card, bank loan or money borrowed from someone.</p><button onclick="edit()">Add your first loan</button> <button onclick="backup()">Restore backup</button></article>')+'<section><h2>Activity</h2></section>'+ (log.reverse().sort((a,b)=>(b.date||'').localeCompare(a.date||'')).map(e=>'<div class="entry row"><div>'+cardName(loans[e.i])+' · '+e.kind+'<small>'+date(e.date)+'</small></div>'+(e.j===undefined?'<b>+'+cash(e.value)+'</b>':'<button onclick="record('+e.i+','+e.j+')">'+cash(delta(e))+' ›</button>')+'</div>').join('')||'<small>No transactions yet</small>')
+ view.innerHTML='<div class=hero><small>Total outstanding</small><h1>'+cash(total)+'</h1><div class=row><div><small>Total paid</small><b>'+cash(paid)+'</b></div><div><small>Paid this month</small><b>'+cash(thisMonth)+'</b></div><div><small>Monthly budget · '+current+'</small><b>'+(missing&&!monthly&&!cardDue?'Incomplete':cash(monthly+cardDue))+'</b></div></div><small style="margin-top:14px">Fixed payments '+cash(monthly)+' · Leo Bank payments '+cash(cardDue)+'</small>'+(missing?'<small>Partial budget · '+missing+' missing payment amount(s)</small>':'')+'</div><section><h2>My loans · '+loans.length+'</h2></section>'+(cards||'<article class=empty><h3>Start your loan book</h3><p>Track a credit card, bank loan or money borrowed from someone.</p><button onclick="edit()">Add your first loan</button> <button onclick="backup()">Restore backup</button></article>')+'<section><h2>Activity</h2></section>'+ (log.reverse().sort((a,b)=>eventDay(b).localeCompare(eventDay(a))).map(e=>'<div class="entry row"><div>'+cardName(loans[e.i])+' · '+e.kind+'<small>'+(e.paymentMonth&&!e.date?safe(e.paymentMonth)+' · Day unknown':date(e.date))+'</small></div>'+(e.j===undefined?'<b>+'+cash(e.value)+'</b>':'<button onclick="record('+e.i+','+e.j+')">'+cash(delta(e))+' ›</button>')+'</div>').join('')||'<small>No transactions yet</small>')
 }
 function modal(title,body,submit,remove){
  box.innerHTML='<div class=row><h2>'+title+'</h2><button onclick="box.close()">Close</button></div><br><form>'+body+(submit?'<button class=primary>Save</button>':'')+(remove?' <button type=button class=danger>Delete</button>':'')+'</form>'
@@ -228,9 +229,10 @@ function edit(i){
 }
 function record(i,j){
  const data=structuredClone(loans),l=data[i],e=l.events[j],now=new Date()
- modal(cardName(l),pick('kind','Transaction',dailyLoanEnabled(l)&&e?.kind!=='Interest'?kinds.filter(k=>k!=='Interest'):kinds,e?.kind)+field('value','Amount (AZN)',e?e.value/100:'','number',true)+field('date',dailyLoanEnabled(l)?'Transaction date':'Date (optional)',e?e.date:baku(),'date',dailyLoanEnabled(l)),f=>{
+ modal(cardName(l),pick('kind','Transaction',dailyLoanEnabled(l)&&e?.kind!=='Interest'?kinds.filter(k=>k!=='Interest'):kinds,e?.kind)+field('value','Amount (AZN)',e?e.value/100:'','number',true)+field('date',dailyLoanEnabled(l)?'Transaction date':e?.paymentMonth?'Exact date (blank keeps '+e.paymentMonth+')':'Date (optional)',e?e.date:baku(),'date',dailyLoanEnabled(l)),f=>{
  if(dailyLoanEnabled(l)&&(!f.date||f.date<(l.snapshot?.asOf||l.start)||f.date>baku()))return alert('Enter a date from the opening balance date through today.')
  if(!cents(f.value))return alert('Enter a positive amount.')
+ if(e?.paymentMonth&&!f.date&&f.kind==='Payment')f.paymentMonth=e.paymentMonth
  l.events[j??l.events.length]={...f,value:cents(f.value)};save(data)
  },e?()=>{l.events.splice(j,1);save(data)}:null)
 }
