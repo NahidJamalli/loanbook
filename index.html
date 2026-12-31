@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>Loanbook · AZN</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f7f3;color:#16382f;font:16px system-ui}main,header{max-width:1040px;margin:auto;padding:0 5%}nav,article,dialog,details{background:white;border:1px solid #dce5df}header,section,.row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}header{height:74px;font-size:22px;letter-spacing:-1px}header b:before{content:'◩';color:#14805d;margin-right:9px}button,input,select{font:inherit;border:1px solid #d4e1da;border-radius:10px;padding:11px;background:white;color:inherit}button,summary{cursor:pointer;font-weight:600;font-size:14px}button:hover{filter:brightness(.93)}.primary{background:#126a50;color:white;border:none;padding:13px 18px}section{margin:28px 0 18px}h1,h2,h3{margin:0;letter-spacing:-.6px}h1{font-size:27px}h2{font-size:21px}.hero{background:radial-gradient(circle at 91% 30%,#ffdc98 0 32px,transparent 33px),linear-gradient(145deg,transparent 75%,#427e66 75%),linear-gradient(35deg,#103f35 70%,#286952 70%);padding:30px;border-radius:22px;color:white}.hero h1{font-size:clamp(24px,5vw,41px);margin:6px 0 24px}.hero .row{justify-content:start;gap:30px}.hero small{color:#d6eee3}small,label,p{display:block;color:#577168;font-size:14px;line-height:1.6}article,details,dialog{padding:22px;border-radius:16px;margin-bottom:14px}dialog{width:min(94%,460px);margin:auto;color:inherit}dialog::backdrop{background:#092f2677}input,select{width:100%;margin:4px 0 10px;color:#16382f;font-size:16px}progress{accent-color:#16825c;width:100%;height:12px}article h2{margin-top:12px}.empty{text-align:center;padding:42px 16px}.entry{padding:14px 0;border-top:1px solid #dde6df;font-size:14px;overflow-wrap:anywhere}h3{overflow-wrap:anywhere;max-width:100%}.danger{color:#b13030}main{padding-bottom:40px}@media(max-width:540px){.hero{padding:20px;background:#103f35}.hero .row{gap:12px;font-size:14px}h1{font-size:22px}}
+</style>
+<nav><header><b>Loanbook</b><button onclick="backup()">Backup & restore</button></header></nav>
+<main><section><h1>Loan overview</h1><button class="primary" onclick="edit()">＋ Add loan</button></section><div id="view"></div>
+<p>Records stay in this browser on this device. Download a backup before clearing browser data. Enter interest and fees when charged. Monthly totals include only specified instalments.</p></main>
+<dialog id="box"></dialog>
+<script>
+const key='loanbook1', types=['Credit card','Cash loan','Personal borrowing'], kinds=['Payment','Interest','Fee','Additional borrowing']
+const cash=n=>(n/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+' AZN'
+const cents=x=>Math.round(Number(x)*100), safe=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
+const date=d=>d?d.split('-').reverse().join('.'):'Date unknown'
+const delta=e=>e.kind==='Payment'?-e.value:e.value
+const balance=l=>l.events.reduce((a,e)=>a+delta(e),l.amount)
+let loans=JSON.parse(localStorage.getItem(key)||'[]')
+function valid(data){
+ const num=n=>Number.isSafeInteger(n)&&n>=0, day=d=>d===undefined||typeof d==='string'&&(!d||/^\d{4}-\d\d-\d\d$/.test(d))
+ return Array.isArray(data)&&data.every(l=>typeof l.name==='string'&&l.name.trim()&&[0,1,2].includes(l.type)&&num(l.amount)&&l.amount&&num(l.limit??0)&&num(l.monthly??0)&&Number.isFinite(l.rate)&&l.rate>=0&&day(l.start)&&day(l.end)&&Array.isArray(l.events)&&l.events.every(e=>kinds.includes(e.kind)&&num(e.value)&&day(e.date))&&num(balance(l)))
+}
+function save(data){
+ if(!valid(data))return alert('Check amounts and dates. Payments cannot exceed the debt.')
+ try{localStorage.setItem(key,JSON.stringify(data))}catch{return alert('Unable to save. Check browser storage.')}
+ loans=data;box.close();render()
+}
+function render(){
+ let total=0,paid=0,monthly=0,log=[]
+ let cards=loans.map((l,i)=>{
+  const b=balance(l),limit=l.limit||l.amount,ratio=l.type?1-b/l.amount:b/limit
+  total+=b;if(b)monthly+=l.monthly||0
+  l.events.forEach((e,j)=>{if(delta(e)<0)paid+=e.value;log.push({...e,i,j})})
+  return '<article><div class=row><h3>'+safe(l.name)+'</h3><button onclick="edit('+i+')">Edit loan</button></div><small>'+types[l.type]+' · '+l.rate+'% yearly · '+ +(l.rate/12).toFixed(4)+'% monthly</small><h2>'+cash(b)+'</h2><progress max="1" value="'+Math.max(0,ratio)+'"></progress><small>'+(ratio*100).toFixed(1)+(l.type?'% repaid · Original '+cash(l.amount):'% used · Limit '+cash(limit)+' · Available '+cash(Math.max(0,limit-b)))+'</small><p>'+(l.monthly?cash(l.monthly)+' monthly<br>':'')+(l.start?'From '+date(l.start):'')+(l.end?' to '+date(l.end):'')+'</p><button onclick="record('+i+')">＋ Record transaction</button></article>'
+ }).join('')
+ view.innerHTML='<div class=hero><small>Total outstanding</small><h1>'+cash(total)+'</h1><div class=row><div><small>Total paid</small><b>'+cash(paid)+'</b></div><div><small>Monthly payments</small><b>'+cash(monthly)+'</b></div></div></div><section><h2>My loans · '+loans.length+'</h2></section>'+(cards||'<article class=empty><h3>Start your loan book</h3><p>Track a credit card, bank loan or money borrowed from someone.</p><button onclick="edit()">Add your first loan</button> <button onclick="backup()">Restore backup</button></article>')+'<section><h2>Activity</h2></section>'+ (log.reverse().sort((a,b)=>(b.date||'').localeCompare(a.date||'')).map(e=>'<div class="entry row"><div>'+safe(loans[e.i].name)+' · '+e.kind+'<small>'+date(e.date)+'</small></div><button onclick="record('+e.i+','+e.j+')">'+cash(delta(e))+' ›</button></div>').join('')||'<small>No transactions yet</small>')
+}
+function modal(title,body,submit,remove){
+ box.innerHTML='<div class=row><h2>'+title+'</h2><button onclick="box.close()">Close</button></div><br><form>'+body+(submit?'<button class=primary>Save</button>':'')+(remove?' <button type=button class=danger>Delete</button>':'')+'</form>'
+ box.querySelector('form').onsubmit=e=>{e.preventDefault();submit?.(Object.fromEntries(new FormData(e.target)))}
+ if(remove)box.querySelector('.danger').onclick=()=>{if(confirm('Delete this record and associated transactions?'))remove()}
+ box.showModal()
+}
+const field=(name,label,v='',type='number',required=false)=>'<label>'+label+'<input name="'+name+'" value="'+safe(v)+'" type="'+type+'" '+(type==='number'?'min="0" step="0.01" ':'')+(required?'required':'')+'></label>'
+const pick=(name,label,options,v)=>'<label>'+label+'<select name="'+name+'">'+options.map(x=>'<option '+(x===v?'selected':'')+'>'+x+'</option>').join('')+'</select></label>'
+function edit(i){
+ const data=structuredClone(loans),l=data[i]||{events:[]}
+ modal(i==null?'Add loan':'Edit loan',pick('type','Loan type',types,types[l.type])+field('name','Bank or person',l.name,'text',true)+field('amount','Initial amount borrowed (AZN)',l.amount?l.amount/100:'','number',true)+field('limit','Card limit (AZN, defaults to initial amount)',l.limit?l.limit/100:'')+field('rate','Annual interest (%)',l.rate??0,'number',true)+field('monthly','Monthly payment (AZN, optional)',l.monthly?l.monthly/100:'')+field('start','Start date',l.start,'date')+field('end','Expiration date',l.end,'date'),f=>{
+ if(f.end&&f.start>f.end)return alert('Check the date range.')
+ data[i??data.length]={...f,type:types.indexOf(f.type),amount:cents(f.amount),limit:cents(f.limit),monthly:cents(f.monthly),rate:+f.rate,events:l.events};save(data)
+ },i==null?null:()=>save(data.filter((_,j)=>j!==i)))
+ const form=box.querySelector('form'),sel=form.elements.namedItem('type')
+ sel.onchange=()=>{form.elements.namedItem('limit').parentElement.style.display=sel.selectedIndex?'none':'block'};sel.onchange()
+}
+function record(i,j){
+ const data=structuredClone(loans),l=data[i],e=l.events[j],now=new Date()
+ modal(safe(l.name),pick('kind','Transaction',kinds,e?.kind)+field('value','Amount (AZN)',e?e.value/100:'','number',true)+field('date','Date (optional)',e?e.date:new Date(+now-now.getTimezoneOffset()*60000).toISOString().slice(0,10),'date'),f=>{
+ if(!cents(f.value))return alert('Enter a positive amount.')
+ l.events[j??l.events.length]={...f,value:cents(f.value)};save(data)
+ },e?()=>{l.events.splice(j,1);save(data)}:null)
+}
+function backup(){
+ modal('Backup & restore','<p>Keep this file private. It contains all your financial records.</p><button type=button id=download>Download backup</button><br><br><label>Restore a Loanbook JSON backup<input type=file accept=".json" id=restore></label>')
+ box.querySelector('#download').onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(loans)],{type:'application/json'}));a.download='loanbook.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+ box.querySelector('#restore').onchange=async e=>{try{let data=JSON.parse(await e.target.files[0].text());if(!valid(data))throw Error();if(confirm('Replace current records with '+data.length+' loans?'))save(data)}catch{alert('Invalid backup')}}
+}
+render()
+</script></html>
