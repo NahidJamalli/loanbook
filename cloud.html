@@ -84,29 +84,15 @@ async function start(){
   const {url,publishableKey}={"url":"https://oknbzbfsibgxirlbompt.supabase.co","publishableKey":"sb_publishable_l5UT0mii8DG539ID6mDtnw_zmP4XaiY"}
   if(!/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(url)||!publishableKey.startsWith('sb_publishable_'))throw Error()
   const {createClient}=await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.8/+esm')
-  const returning=new URLSearchParams(location.search).has('code')
   cloud=createClient(url,publishableKey,{auth:{flowType:'pkce',storageKey:'loanbook-auth'}})
   const {data:{session},error}=await cloud.auth.getSession()
   if(error)throw error
   if(!session){
-   panel.innerHTML='<article style="max-width:420px;width:100%;margin:32px auto"><h2>Sign in to Loanbook</h2><p>Access your private cloud records.</p><form method="post"><label>Email<input name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button class="primary" style="width:100%">Sign in</button></form><p role="status"></p><button type="button">First time? Create account</button> <button type="button" id="forgot">Forgot password?</button></article>'
+   panel.innerHTML='<article style="max-width:420px;width:100%;margin:32px auto"><h2>Sign in to Loanbook</h2><p>Access your private cloud records.</p><form method="post"><label>Email<input name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button class="primary" style="width:100%">Sign in</button></form><p role="status"></p><button type="button">First time? Create account</button></article>'
    const form=panel.querySelector('form'),toggle=panel.querySelector('article > button'),status=panel.querySelector('[role=status]'),submit=form.querySelector('button')
-   const forgot=panel.querySelector('#forgot')
-   forgot.onclick=async()=>{
-    const email=form.elements.email
-    if(!email.reportValidity())return
-    forgot.disabled=submit.disabled=toggle.disabled=true
-    status.textContent='Requesting a reset link…'
-    try{
-     const result=await cloud.auth.resetPasswordForEmail(email.value.trim(),{redirectTo:location.origin+location.pathname})
-     if(!result.error)localStorage.setItem('loanbook-reset','1')
-     status.textContent=result.error?result.error.message:'Check your inbox and spam folder. Open the reset link in this same browser, then choose Change password if needed.'
-    }catch{status.textContent='Connection failed. Try again.'}
-    finally{forgot.disabled=submit.disabled=toggle.disabled=false}
-   }
    let signup=false
    function mode(next){
-    signup=next;forgot.hidden=signup
+    signup=next
     panel.querySelector('h2').textContent=signup?'Create your account':'Sign in to Loanbook'
     toggle.textContent=signup?'Back to sign in':'First time? Create account'
     submit.textContent=signup?'Create account':'Sign in'
@@ -119,7 +105,7 @@ async function start(){
    form.onsubmit=async ev=>{
     ev.preventDefault()
     const credentials={email:form.elements.email.value.trim(),password:form.elements.password.value}
-    forgot.disabled=submit.disabled=toggle.disabled=true
+    submit.disabled=toggle.disabled=true
     status.textContent='Please wait…'
     try{
      const result=signup?await cloud.auth.signUp({...credentials,options:{emailRedirectTo:location.origin+location.pathname}}):await cloud.auth.signInWithPassword(credentials)
@@ -129,7 +115,7 @@ async function start(){
      form.elements.password.value=''
      status.textContent='Check your email for the confirmation link. After confirming, return here and sign in.'
     }catch{status.textContent='Connection failed. Try again.'}
-    finally{forgot.disabled=submit.disabled=toggle.disabled=false}
+    finally{submit.disabled=toggle.disabled=false}
    }
    return
   }
@@ -148,25 +134,6 @@ async function start(){
   panel.firstChild.textContent='Cloud storage · Reload to refresh'
   document.querySelectorAll('header button,main>section:not(#sync),#view').forEach(el=>el.style.display='')
   render()
-  const change=document.createElement('button')
-  change.textContent='Change password'
-  change.onclick=()=>{
-   modal('Change password','<label>New password<input type="password" name="newpass" autocomplete="new-password" minlength="8" required placeholder="At least 8 characters"></label><label>Confirm password<input type="password" name="again" autocomplete="new-password" minlength="8" required></label><p role="status"></p>',async f=>{
-    const msg=box.querySelector('[role=status]')
-    if(f.newpass!==f.again){msg.textContent='Passwords do not match.';return}
-    const saveButton=box.querySelector('form button')
-    saveButton.disabled=true
-    try{
-     const result=await cloud.auth.updateUser({password:f.newpass})
-     if(result.error){msg.textContent=result.error.message;return}
-     box.close();box.innerHTML=''
-     panel.firstChild.textContent='Password updated. You are signed in.'
-    }catch{msg.textContent='Unable to update. Please try again.'}
-    finally{saveButton.disabled=false}
-   })
-  }
-  panel.append(change)
-  if(returning&&localStorage.getItem('loanbook-reset')){localStorage.removeItem('loanbook-reset');change.click()}
   const old=JSON.parse(localStorage.getItem(key)||'[]')
   if(version===null&&valid(old)&&old.length){
    const btn=document.createElement('button')
