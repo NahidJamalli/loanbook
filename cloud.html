@@ -88,12 +88,34 @@ async function start(){
   const {data:{session},error}=await cloud.auth.getSession()
   if(error)throw error
   if(!session){
-   const settings=await fetch(url+'/auth/v1/settings',{headers:{apikey:publishableKey}}).then(r=>r.json())
-   if(!settings.external?.google){panel.textContent='Google sign-in is awaiting setup. Your local dashboard is still available.';return}
-   panel.innerHTML='<button class="primary">Sign in with Google</button>'
-   panel.firstChild.onclick=async()=>{
-    const {error}=await cloud.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname}})
-    if(error)alert('Google sign-in unavailable.')
+   panel.innerHTML='<article style="max-width:420px;width:100%;margin:32px auto"><h2>Sign in to Loanbook</h2><p>Access your private cloud records.</p><form method="post"><label>Email<input name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button class="primary" style="width:100%">Sign in</button></form><p role="status"></p><button type="button">First time? Create account</button></article>'
+   const form=panel.querySelector('form'),toggle=panel.querySelector('article > button'),status=panel.querySelector('[role=status]'),submit=form.querySelector('button')
+   let signup=false
+   function mode(next){
+    signup=next
+    panel.querySelector('h2').textContent=signup?'Create your account':'Sign in to Loanbook'
+    toggle.textContent=signup?'Back to sign in':'First time? Create account'
+    submit.textContent=signup?'Create account':'Sign in'
+    form.elements.password.autocomplete=signup?'new-password':'current-password'
+    form.elements.password.minLength=signup?12:1
+    form.elements.password.placeholder=signup?'At least 12 characters':''
+    status.textContent=''
+   }
+   toggle.onclick=()=>mode(!signup)
+   form.onsubmit=async ev=>{
+    ev.preventDefault()
+    const credentials={email:form.elements.email.value.trim(),password:form.elements.password.value}
+    submit.disabled=toggle.disabled=true
+    status.textContent='Please wait…'
+    try{
+     const result=signup?await cloud.auth.signUp({...credentials,options:{emailRedirectTo:location.origin+location.pathname}}):await cloud.auth.signInWithPassword(credentials)
+     if(result.error){status.textContent=result.error.message;return}
+     if(result.data.session){location.reload();return}
+     mode(false)
+     form.elements.password.value=''
+     status.textContent='Check your email for the confirmation link. After confirming, return here and sign in.'
+    }catch{status.textContent='Connection failed. Try again.'}
+    finally{submit.disabled=toggle.disabled=false}
    }
    return
   }
@@ -101,7 +123,8 @@ async function start(){
   panel.lastChild.onclick=async()=>{await cloud.auth.signOut({scope:'local'});location.reload()}
   cloud.auth.onAuthStateChange((event,s)=>{if(event==='SIGNED_OUT'||(owner&&s&&s.user.id!==owner))location.reload()})
   const access=await cloud.rpc('loanbook_allowed')
-  if(access.error||access.data!==true)throw Error()
+  if(access.error)throw access.error
+  if(access.data!==true){panel.firstChild.textContent='This account does not have access.';return}
   owner=session.user.id
   const result=await cloud.from('loan_books').select('records,revision').eq('owner_id',owner).maybeSingle()
   if(result.error)throw result.error
