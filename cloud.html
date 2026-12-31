@@ -97,8 +97,8 @@ async function start(){
     toggle.textContent=signup?'Back to sign in':'First time? Create account'
     submit.textContent=signup?'Create account':'Sign in'
     form.elements.password.autocomplete=signup?'new-password':'current-password'
-    form.elements.password.minLength=signup?12:1
-    form.elements.password.placeholder=signup?'At least 12 characters':''
+    form.elements.password.minLength=signup?8:1
+    form.elements.password.placeholder=signup?'At least 8 characters':''
     status.textContent=''
    }
    toggle.onclick=()=>mode(!signup)
