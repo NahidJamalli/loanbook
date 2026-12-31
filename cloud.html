@@ -6,7 +6,7 @@
 </style>
 <nav><header><b>Loanbook</b><button onclick="backup()">Backup & restore</button></header></nav>
 <main><a href="./">← Local dashboard</a><section id="sync"></section><section><h1>Loan overview</h1><button class="primary" onclick="edit()">＋ Add loan</button></section><div id="view"></div>
-<p>Keep private backups. Leo Bank automatic interest appears in Activity. Monthly totals include only specified instalments.</p></main>
+<p>Keep private backups. Leo Bank automatic interest appears in Activity. Monthly budget uses entered payments. For Leo Bank cards without a fixed payment, it includes estimated interest for next month. This is not a bank minimum.</p></main>
 <dialog id="box"></dialog>
 <script>
 const key='loanbook1', types=['Credit card','Cash loan','Personal borrowing'], kinds=['Payment','Interest','Fee','Additional borrowing']
@@ -74,15 +74,22 @@ async function save(data){
  loans=data;box.close();render()
 }
 function render(){
- let total=0,paid=0,monthly=0,log=[]
+ let total=0,paid=0,monthly=0,estimate=0,thisMonth=0,missing=0,log=[]
+ const today=baku(),current=today.slice(0,7),next=nextMonth(current)
  let cards=loans.map((l,i)=>{
   const b=balance(l),limit=l.limit||l.amount,ratio=l.type?1-b/l.amount:b/limit
-  total+=b;if(b)monthly+=l.monthly||0
+  total+=b
+  if(b>0){
+   if(l.monthly)monthly+=l.monthly
+   else if(leo(l)&&monthOK(l.firstLeo)){
+    if(l.firstLeo<=next)estimate+=charge(b)
+   }else missing++
+  }
   automatic(l).forEach(e=>log.push({...e,i}))
-  l.events.forEach((e,j)=>{if(delta(e)<0)paid+=e.value;log.push({...e,i,j})})
-  return '<article><div class=row><h3>'+safe(l.name)+'</h3><button onclick="edit('+i+')">Edit loan</button></div><small>'+types[l.type]+' · '+l.rate+'% yearly · '+ +(l.rate/12).toFixed(4)+'% monthly</small><h2>'+cash(b)+'</h2><progress max="1" value="'+Math.max(0,ratio)+'"></progress><small>'+(ratio*100).toFixed(1)+(l.type?'% repaid · Original '+cash(l.amount):'% used · Limit '+cash(limit)+' · Available '+cash(Math.max(0,limit-b)))+'</small>'+(!l.type&&b>limit?'<b class="danger">Over limit · '+cash(b-limit)+'</b>':'')+leoInfo(l,b,limit,i)+'<p>'+(l.monthly?cash(l.monthly)+' monthly<br>':'')+(l.start?'From '+date(l.start):'')+(l.end?' to '+date(l.end):'')+'</p><button onclick="record('+i+')">＋ Record transaction</button></article>'
+  l.events.forEach((e,j)=>{if(e.kind==='Payment'){paid+=e.value;if(e.date?.slice(0,7)===current&&e.date<=today)thisMonth+=e.value;}log.push({...e,i,j})})
+  return '<article><div class=row><h3>'+safe(l.name)+'</h3><button onclick="edit('+i+')">Edit loan</button></div><small>'+types[l.type]+' · '+l.rate+'% yearly · '+ +(l.rate/12).toFixed(4)+'% monthly</small><h2>'+cash(b)+'</h2><progress max="1" value="'+Math.max(0,ratio)+'"></progress><small>'+(ratio*100).toFixed(1)+(l.type?'% repaid · Original '+cash(l.amount):'% used · Limit '+cash(limit)+' · Available '+cash(Math.max(0,limit-b)))+'</small>'+(!l.type&&b>limit?'<b class="danger">Over limit · '+cash(b-limit)+'</b>':'')+leoInfo(l,b,limit,i)+'<p>'+(l.monthly?cash(l.monthly)+' monthly<br>':b&&!leo(l)?'Monthly payment not set<br>':'')+(l.start?'From '+date(l.start):'')+(l.end?' to '+date(l.end):'')+'</p><button onclick="record('+i+')">＋ Record transaction</button></article>'
  }).join('')
- view.innerHTML='<div class=hero><small>Total outstanding</small><h1>'+cash(total)+'</h1><div class=row><div><small>Total paid</small><b>'+cash(paid)+'</b></div><div><small>Monthly payments</small><b>'+cash(monthly)+'</b></div></div></div><section><h2>My loans · '+loans.length+'</h2></section>'+(cards||'<article class=empty><h3>Start your loan book</h3><p>Track a credit card, bank loan or money borrowed from someone.</p><button onclick="edit()">Add your first loan</button> <button onclick="backup()">Restore backup</button></article>')+'<section><h2>Activity</h2></section>'+ (log.reverse().sort((a,b)=>(b.date||'').localeCompare(a.date||'')).map(e=>'<div class="entry row"><div>'+safe(loans[e.i].name)+' · '+e.kind+'<small>'+date(e.date)+'</small></div>'+(e.j===undefined?'<b>+'+cash(e.value)+'</b>':'<button onclick="record('+e.i+','+e.j+')">'+cash(delta(e))+' ›</button>')+'</div>').join('')||'<small>No transactions yet</small>')
+ view.innerHTML='<div class=hero><small>Total outstanding</small><h1>'+cash(total)+'</h1><div class=row><div><small>Total paid</small><b>'+cash(paid)+'</b></div><div><small>Paid this month</small><b>'+cash(thisMonth)+'</b></div><div><small>Monthly budget</small><b>'+(missing&&!monthly&&!estimate?'Not set':cash(monthly+estimate))+'</b></div></div>'+(estimate?'<small style="margin-top:14px">Fixed payments '+cash(monthly)+' + estimated Leo Bank interest '+cash(estimate)+'</small>':'')+(missing?'<small>Missing monthly payment on '+missing+' loan(s). Use Edit loan to set it.</small>':'')+'</div><section><h2>My loans · '+loans.length+'</h2></section>'+(cards||'<article class=empty><h3>Start your loan book</h3><p>Track a credit card, bank loan or money borrowed from someone.</p><button onclick="edit()">Add your first loan</button> <button onclick="backup()">Restore backup</button></article>')+'<section><h2>Activity</h2></section>'+ (log.reverse().sort((a,b)=>(b.date||'').localeCompare(a.date||'')).map(e=>'<div class="entry row"><div>'+safe(loans[e.i].name)+' · '+e.kind+'<small>'+date(e.date)+'</small></div>'+(e.j===undefined?'<b>+'+cash(e.value)+'</b>':'<button onclick="record('+e.i+','+e.j+')">'+cash(delta(e))+' ›</button>')+'</div>').join('')||'<small>No transactions yet</small>')
 }
 function modal(title,body,submit,remove){
  box.innerHTML='<div class=row><h2>'+title+'</h2><button onclick="box.close()">Close</button></div><br><form>'+body+(submit?'<button class=primary>Save</button>':'')+(remove?' <button type=button class=danger>Delete</button>':'')+'</form>'
@@ -110,6 +117,7 @@ function edit(i){
   fields.limit.parentElement.style.display=sel.selectedIndex?'none':'block'
   form.querySelector('#leoOptions').hidden=!active
   month.disabled=!active
+  fields.monthly.placeholder=active?'Blank uses estimated interest in budget':'Optional'
   month.required=active
   if(active&&!rate.readOnly){previous=rate.value;rate.value=27;if(!month.value)month.value=nextMonth(baku().slice(0,7))}
   if(!active&&rate.readOnly)rate.value=previous
