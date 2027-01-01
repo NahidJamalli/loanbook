@@ -202,14 +202,28 @@ function minimum(l,m,today=baku()){
  const due=l.dues?.[m]??(base==null?null:rules(l).coverCharges?Math.max(base,interest+penalty):base)
  return {due,prior,closing,interest,penalty}
 }
+// Project a payment only in a temporary copy. Reuse the plan's allocation
+// of posted payments and never write an estimate to the transaction log.
+function projectedCard(l,today,plan){
+ const current=today.slice(0,7)
+ if(l.type!==0||!percentage(l)||l.end&&l.end.slice(0,7)<=current)return l
+ const rows=plan??paymentPlan(l,current,today)
+ const outstanding=rows.reduce((sum,row)=>sum+(row.left??0),0)
+ const value=Math.min(balance(l,today),outstanding)
+ if(value<=0)return l
+ return {...l,events:[...l.events,{kind:'Payment',date:today,value}]}
+}
 function minimumPanel(l,i,current,today){
  if(!percentage(l)||l.end&&l.end.slice(0,7)===current)return ''
  const {due,prior,closing,interest,penalty}=minimum(l,current,today)
- const next=minimum(l,nextMonth(current),today)
+ const plan=paymentPlan(l,current,today)
+ const projected=projectedCard(l,today,plan)
+ const next=minimum(projected,nextMonth(current),today)
+ const assumption=projected!==l&&l.dues?.[nextMonth(current)]==null&&l.closings?.[nextMonth(current)]==null?'<small>Assumes you pay the remaining minimum this month and make no new purchases or withdrawals.</small>':''
  const paid=l.events.filter(e=>e.kind==='Payment'&&eventDay(e).slice(0,7)===current&&eventDay(e)<=today).reduce((s,e)=>s+e.value,0)
  const confirmed=l.minimumPaid?.[current]
- const remaining=paymentPlan(l,current,today).reduce((sum,row)=>sum+(row.left||0),0)
- return '<div style="border-block:1px solid #dce5df;padding:14px 0"><small>Minimum payment · '+current+'</small><b>'+(due==null?'Amount unknown':cash(due))+'</b><small>'+(l.dues?.[current]!=null?'Bank override':date(closing)+' balance · '+(prior==null?'Not recorded':cash(prior))+'<br>Interest and penalties · '+cash(interest+penalty))+'</small><p>Paid this month · '+cash(paid)+(confirmed?'<br>Minimum paid · bank confirmed':due==null?'':'<br>Remaining · '+cash(remaining))+'</p>'+(next.due==null||l.end&&l.end.slice(0,7)<=nextMonth(current)?'':'<p>Next minimum estimate · '+cash(next.due)+'</p>')+'</div>'
+ const remaining=plan.reduce((sum,row)=>sum+(row.left||0),0)
+ return '<div style="border-block:1px solid #dce5df;padding:14px 0"><small>Minimum payment · '+current+'</small><b>'+(due==null?'Amount unknown':cash(due))+'</b><small>'+(l.dues?.[current]!=null?'Bank override':date(closing)+' balance · '+(prior==null?'Not recorded':cash(prior))+'<br>Interest and penalties · '+cash(interest+penalty))+'</small><p>Paid this month · '+cash(paid)+(confirmed?'<br>Minimum paid · bank confirmed':due==null?'':'<br>Remaining · '+cash(remaining))+'</p>'+(next.due==null||l.end&&l.end.slice(0,7)<=nextMonth(current)?'':'<p>Next minimum estimate · '+cash(next.due)+'</p>'+assumption)+'</div>'
 }
 let forecast=false,ready=false
 const routes=['dashboard','loans','activity']
@@ -217,6 +231,7 @@ window.addEventListener('hashchange',()=>{if(ready){render();window.scrollTo(0,0
 // Rebuild unpaid instalments from dated payments, oldest due first.
 function paymentPlan(l,month,today){
  const r=rules(l),fixed=r.plan==='Fixed',current=today.slice(0,7)
+ if(month===nextMonth(current))l=projectedCard(l,today)
  const start=l.snapshot?.asOf||l.start||'',end=l.end||''
  if(start>today||!monthOK(month))return []
  const balanceNow=balance(l,today),payments=new Map()
@@ -298,7 +313,7 @@ function dashboard(total,paid,thisMonth,today){
  return '<div class=hero><svg aria-hidden="true" viewBox="0 0 540 230" preserveAspectRatio="none"><defs><linearGradient id="haze"><stop stop-color="#103f35"/><stop offset="1" stop-color="#103f35" stop-opacity="0"/></linearGradient></defs><rect width="540" height="230" fill="#457964"/><circle cx="420" cy="76" r="43" fill="#ffdc98"/><path fill="#a8c49c" d="M0 155L185 105 225 112 311 54 337 68 350 66 390 101 421 111 508 49 540 65V230H0Z"/><path fill="#739e7e" d="M0 130L295 104 356 125 396 110 454 89 477 98 540 57V230H0Z"/><path fill="#428165" d="M0 156L190 91 245 100 382 157 480 121 540 98V230H0Z"/><path fill="#28654f" d="M0 140Q208 130 318 161T540 119V230H0Z"/><path fill="#124e3e" d="M0 180Q220 150 330 188T540 158V230H0Z"/><path fill="#0c392e" d="M0 215Q290 192 354 209T540 183V230H0Z"/><rect width="385" height="230" fill="url(#haze)"/></svg><div><small>Total outstanding</small><h1>'+cash(total)+'</h1><div class=row>'+metrics+'</div></div></div>'+
  '<div class=layout><article class=panel><div class=row><h2>Payment plan</h2><div class=period>'+toggle+'</div></div><div class=meter><small>'+(forecast?'Estimated for ':'Remaining in ')+label+(unknown?' · Partial':'')+'</small><b>'+cash(remaining)+'</b>'+
  (forecast?'':'<progress aria-label="Budget covered" max="'+(budget||1)+'" value="'+Math.max(0,budget-remaining)+'"></progress>')+
- '<small>'+(unknown?unknown+' amount(s) missing. ':'')+'Includes overdue balances. Flexible loans appear at maturity. Select a loan to record a transaction.</small></div>'+(rows||'<p>No scheduled payments.</p>')+'</article>'+
+ '<small>'+(unknown?unknown+' amount(s) missing. ':'')+(forecast?'Card estimates assume you pay the remaining minimums this month and make no new purchases or withdrawals. ':'Includes overdue balances. ')+'Flexible loans appear at maturity. Select a loan to record a transaction.</small></div>'+(rows||'<p>No scheduled payments.</p>')+'</article>'+
  '<article class=panel><div class=row><h2>Debt breakdown</h2><a href="#loans">View loans →</a></div><div class=donut style="background:'+(total?'conic-gradient('+stops+')':'#e4ede7')+'"><div class=core><b>'+active+'</b><small>Active loans</small></div></div>'+legend+'</article></div>'
 }
 function render(){
